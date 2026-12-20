@@ -1,0 +1,646 @@
+name: Reels Hiz APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Sabit imza anahtarini geri yukle (guncellemeler ustune kurulsun diye)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: reelshiz-debug-keystore-v1
+
+      - name: Proje dosyalarini olustur
+        run: |
+          mkdir -p proj/app/src/main/java/com/reels/hiz proj/app/src/main/assets
+          cd proj
+
+          cat > settings.gradle << 'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "ReelsHiz"
+          include ':app'
+          EOF
+
+          cat > build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > gradle.properties << 'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          EOF
+
+          cat > app/build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.reels.hiz'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.reels.hiz'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="Reels Hız"
+                  android:icon="@android:drawable/ic_media_ff"
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:hardwareAccelerated="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/assets/inject.js << 'EOF'
+          (function () {
+            if (window.__rh) { return; }
+            var cfg = window.__RH_CFG || { speed: 1, auto: false };
+            var st = { speed: cfg.speed, auto: cfg.auto, cur: null };
+
+            function area(v) {
+              var r = v.getBoundingClientRect();
+              var w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+              var h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+              return w * h;
+            }
+
+            function active() {
+              var vs = document.querySelectorAll('video');
+              var best = null, ba = 0;
+              for (var i = 0; i < vs.length; i++) {
+                var a = area(vs[i]);
+                if (a > ba) { ba = a; best = vs[i]; }
+              }
+              return ba > 0 ? best : null;
+            }
+
+            function scroller(el) {
+              var p = el.parentElement;
+              while (p && p !== document.body && p !== document.documentElement) {
+                var s = window.getComputedStyle(p).overflowY;
+                if ((s === 'auto' || s === 'scroll') && p.scrollHeight > p.clientHeight + 10) { return p; }
+                p = p.parentElement;
+              }
+              return null;
+            }
+
+            function next(v) {
+              var sc = scroller(v);
+              if (sc) { sc.scrollBy({ top: sc.clientHeight, behavior: 'smooth' }); }
+              else { window.scrollBy({ top: window.innerHeight, behavior: 'smooth' }); }
+            }
+
+            function onEnded(e) {
+              if (st.auto && e.target === st.cur) { next(e.target); }
+            }
+
+            function prep(v) {
+              if (!v.__rhInit) {
+                v.__rhInit = true;
+                v.addEventListener('ended', onEnded);
+              }
+              if (Math.abs(v.playbackRate - st.speed) > 0.01) {
+                try { v.defaultPlaybackRate = st.speed; v.playbackRate = st.speed; } catch (e) {}
+              }
+              if (st.auto && v.loop) { v.loop = false; }
+            }
+
+            function tick() {
+              var vs = document.querySelectorAll('video');
+              for (var i = 0; i < vs.length; i++) { prep(vs[i]); }
+              var v = active();
+              st.cur = v;
+              var t = 0, d = 0;
+              if (v && isFinite(v.duration) && v.duration > 0) { t = v.currentTime; d = v.duration; }
+              if (typeof RH !== 'undefined') { RH.progress(t, d); }
+            }
+
+            window.__rh = {
+              setSpeed: function (s) { st.speed = s; tick(); },
+              setAuto: function (a) {
+                st.auto = a;
+                if (!a) {
+                  var vs = document.querySelectorAll('video');
+                  for (var i = 0; i < vs.length; i++) { vs[i].loop = true; }
+                }
+              },
+              seek: function (f) {
+                var v = st.cur || active();
+                if (v && isFinite(v.duration) && v.duration > 0) {
+                  v.currentTime = Math.max(0, Math.min(v.duration - 0.15, f * v.duration));
+                }
+              }
+            };
+
+            setInterval(tick, 250);
+            tick();
+          })();
+          EOF
+
+          cat > app/src/main/java/com/reels/hiz/MainActivity.java << 'EOF'
+          package com.reels.hiz;
+
+          import android.app.Activity;
+          import android.content.SharedPreferences;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.CookieManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.SeekBar;
+          import android.widget.Switch;
+          import android.widget.TextView;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+
+          public class MainActivity extends Activity {
+              private static final String HOME = "https://www.instagram.com/reels/";
+              private static final float[] SPEEDS = {0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f};
+
+              private WebView web;
+              private SharedPreferences prefs;
+              private String script = "";
+              private float speed;
+              private boolean auto, showBar, barTop;
+              private boolean dragging = false, hasVideo = false;
+              private double lastDur = 0;
+
+              private TextView fab, speedLabel, tCur, tDur;
+              private View dim;
+              private LinearLayout panel, bar;
+              private SeekBar seek, fine;
+
+              private int dp(float v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  getWindow().setStatusBarColor(Color.BLACK);
+                  getWindow().setNavigationBarColor(Color.BLACK);
+
+                  prefs = getSharedPreferences("rh", MODE_PRIVATE);
+                  speed = prefs.getFloat("speed", 2f);
+                  auto = prefs.getBoolean("auto", true);
+                  showBar = prefs.getBoolean("bar", true);
+                  barTop = prefs.getBoolean("barTop", false);
+                  script = readAsset("inject.js");
+
+                  FrameLayout root = new FrameLayout(this);
+                  root.setBackgroundColor(Color.BLACK);
+                  web = new WebView(this);
+                  root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+                  setupWeb();
+
+                  buildBar(root);
+                  buildFab(root);
+                  buildPanel(root);
+                  setContentView(root);
+
+                  web.loadUrl(prefs.getString("lastUrl", HOME));
+              }
+
+              private void setupWeb() {
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setLoadWithOverviewMode(true);
+                  s.setUseWideViewPort(true);
+                  String ua = s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", "");
+                  s.setUserAgentString(ua);
+
+                  CookieManager cm = CookieManager.getInstance();
+                  cm.setAcceptCookie(true);
+                  cm.setAcceptThirdPartyCookies(web, true);
+
+                  web.addJavascriptInterface(new Bridge(), "RH");
+                  web.setWebChromeClient(new WebChromeClient());
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          String sc = r.getUrl().getScheme();
+                          return !("http".equals(sc) || "https".equals(sc));
+                      }
+
+                      @Override
+                      public void onPageCommitVisible(WebView v, String url) {
+                          inject();
+                      }
+
+                      @Override
+                      public void onPageFinished(WebView v, String url) {
+                          inject();
+                      }
+                  });
+              }
+
+              private void inject() {
+                  String cfg = "window.__RH_CFG={speed:" + speed + ",auto:" + auto + "};";
+                  web.evaluateJavascript(cfg + script, null);
+              }
+
+              private void js(String code) {
+                  web.evaluateJavascript(code, null);
+              }
+
+              private class Bridge {
+                  @JavascriptInterface
+                  public void progress(final double cur, final double dur) {
+                      runOnUiThread(() -> onProgress(cur, dur));
+                  }
+              }
+
+              private void onProgress(double cur, double dur) {
+                  hasVideo = dur > 0.5;
+                  bar.setVisibility(showBar && hasVideo ? View.VISIBLE : View.GONE);
+                  if (!hasVideo || dragging) return;
+                  lastDur = dur;
+                  seek.setProgress((int) Math.round(cur / dur * 1000));
+                  tCur.setText(fmtTime(cur));
+                  tDur.setText(fmtTime(dur));
+              }
+
+              private String fmtTime(double sec) {
+                  int t = (int) sec;
+                  int m = t / 60, x = t % 60;
+                  return m + ":" + (x < 10 ? "0" : "") + x;
+              }
+
+              private String fmtSpeed(float s) {
+                  String t = String.valueOf(Math.round(s * 100f) / 100f);
+                  if (t.endsWith(".0")) t = t.substring(0, t.length() - 2);
+                  return t + "x";
+              }
+
+              private TextView label(String text) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextColor(Color.WHITE);
+                  t.setTextSize(14);
+                  return t;
+              }
+
+              private LinearLayout.LayoutParams matchWrap() {
+                  return new LinearLayout.LayoutParams(-1, -2);
+              }
+
+              private Switch sw(String text, boolean checked) {
+                  Switch s = new Switch(this);
+                  s.setText(text);
+                  s.setTextColor(Color.WHITE);
+                  s.setTextSize(15);
+                  s.setChecked(checked);
+                  s.setPadding(0, dp(10), 0, dp(10));
+                  return s;
+              }
+
+              // ---------- Sarma cubugu ----------
+              private void buildBar(FrameLayout root) {
+                  bar = new LinearLayout(this);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+                  bar.setPadding(dp(12), dp(2), dp(12), dp(2));
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(0x88000000);
+                  bg.setCornerRadius(dp(18));
+                  bar.setBackground(bg);
+
+                  tCur = label("0:00");
+                  tDur = label("0:00");
+                  seek = new SeekBar(this);
+                  seek.setMax(1000);
+                  bar.addView(tCur);
+                  bar.addView(seek, new LinearLayout.LayoutParams(0, dp(38), 1f));
+                  bar.addView(tDur);
+
+                  seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar sb, int p, boolean user) {
+                          if (!user) return;
+                          double f = p / 1000.0;
+                          tCur.setText(fmtTime(f * lastDur));
+                          js("window.__rh&&window.__rh.seek(" + f + ")");
+                      }
+                      public void onStartTrackingTouch(SeekBar sb) { dragging = true; }
+                      public void onStopTrackingTouch(SeekBar sb) { dragging = false; }
+                  });
+
+                  bar.setVisibility(View.GONE);
+                  root.addView(bar, barParams());
+              }
+
+              private FrameLayout.LayoutParams barParams() {
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2,
+                          barTop ? Gravity.TOP : Gravity.BOTTOM);
+                  lp.setMargins(dp(8), barTop ? dp(8) : 0, dp(8), barTop ? 0 : dp(72));
+                  return lp;
+              }
+
+              // ---------- Gizli hiz dugmesi (surukle = tasi, dokun = menu) ----------
+              private void buildFab(FrameLayout root) {
+                  fab = new TextView(this);
+                  fab.setTextColor(Color.WHITE);
+                  fab.setTextSize(13);
+                  fab.setGravity(Gravity.CENTER);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setShape(GradientDrawable.OVAL);
+                  bg.setColor(0xAA000000);
+                  bg.setStroke(dp(1), 0x66FFFFFF);
+                  fab.setBackground(bg);
+                  fab.setAlpha(0.4f);
+                  fab.setText(fmtSpeed(speed));
+
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.END | Gravity.TOP);
+                  lp.setMargins(0, dp(140), dp(6), 0);
+                  root.addView(fab, lp);
+                  fab.setTranslationY(prefs.getFloat("fabY", 0f));
+
+                  fab.setOnTouchListener(new View.OnTouchListener() {
+                      float downY, startT;
+                      boolean moved;
+
+                      public boolean onTouch(View v, MotionEvent e) {
+                          switch (e.getActionMasked()) {
+                              case MotionEvent.ACTION_DOWN:
+                                  downY = e.getRawY();
+                                  startT = v.getTranslationY();
+                                  moved = false;
+                                  v.setAlpha(0.9f);
+                                  return true;
+                              case MotionEvent.ACTION_MOVE:
+                                  float dy = e.getRawY() - downY;
+                                  if (Math.abs(dy) > dp(8)) moved = true;
+                                  if (moved) {
+                                      View parent = (View) v.getParent();
+                                      float max = parent.getHeight() - dp(140) - v.getHeight() - dp(16);
+                                      float ny = Math.max(-dp(120), Math.min(max, startT + dy));
+                                      v.setTranslationY(ny);
+                                  }
+                                  return true;
+                              case MotionEvent.ACTION_UP:
+                                  v.setAlpha(0.4f);
+                                  if (moved) prefs.edit().putFloat("fabY", v.getTranslationY()).apply();
+                                  else openPanel();
+                                  return true;
+                              case MotionEvent.ACTION_CANCEL:
+                                  v.setAlpha(0.4f);
+                                  return true;
+                          }
+                          return false;
+                      }
+                  });
+              }
+
+              // ---------- Menu ----------
+              private void buildPanel(FrameLayout root) {
+                  dim = new View(this);
+                  dim.setBackgroundColor(0x99000000);
+                  dim.setVisibility(View.GONE);
+                  dim.setOnClickListener(v -> closePanel());
+                  root.addView(dim, new FrameLayout.LayoutParams(-1, -1));
+
+                  panel = new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setPadding(dp(18), dp(16), dp(18), dp(16));
+                  panel.setClickable(true);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(0xF2202124);
+                  bg.setCornerRadius(dp(20));
+                  panel.setBackground(bg);
+
+                  TextView title = label("Oynatma hızı");
+                  title.setTextSize(17);
+                  panel.addView(title);
+
+                  speedLabel = label("");
+                  speedLabel.setTextSize(30);
+                  speedLabel.setGravity(Gravity.CENTER);
+                  panel.addView(speedLabel, matchWrap());
+
+                  for (int row = 0; row < 2; row++) {
+                      LinearLayout r = new LinearLayout(this);
+                      r.setOrientation(LinearLayout.HORIZONTAL);
+                      for (int c = 0; c < 4; c++) {
+                          final float sp = SPEEDS[row * 4 + c];
+                          Button btn = new Button(this);
+                          btn.setText(fmtSpeed(sp));
+                          btn.setAllCaps(false);
+                          btn.setOnClickListener(v -> setSpeed(sp));
+                          LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+                          lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                          r.addView(btn, lp);
+                      }
+                      panel.addView(r, matchWrap());
+                  }
+
+                  TextView fl = label("İnce ayar (0.5x – 4x)");
+                  fl.setPadding(0, dp(10), 0, 0);
+                  panel.addView(fl);
+                  fine = new SeekBar(this);
+                  fine.setMax(70);
+                  fine.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar sb, int p, boolean user) {
+                          if (user) setSpeed(Math.round((0.5f + p * 0.05f) * 100f) / 100f);
+                      }
+                      public void onStartTrackingTouch(SeekBar sb) { }
+                      public void onStopTrackingTouch(SeekBar sb) { }
+                  });
+                  panel.addView(fine, matchWrap());
+
+                  Switch swAuto = sw("Bitince sonraki reel'e geç", auto);
+                  swAuto.setOnCheckedChangeListener((cb, on) -> {
+                      auto = on;
+                      prefs.edit().putBoolean("auto", on).apply();
+                      js("window.__rh&&window.__rh.setAuto(" + on + ")");
+                  });
+                  panel.addView(swAuto, matchWrap());
+
+                  Switch swBar = sw("İleri/geri sarma çubuğu", showBar);
+                  swBar.setOnCheckedChangeListener((cb, on) -> {
+                      showBar = on;
+                      prefs.edit().putBoolean("bar", on).apply();
+                      bar.setVisibility(on && hasVideo ? View.VISIBLE : View.GONE);
+                  });
+                  panel.addView(swBar, matchWrap());
+
+                  Switch swTop = sw("Çubuğu üstte göster", barTop);
+                  swTop.setOnCheckedChangeListener((cb, on) -> {
+                      barTop = on;
+                      prefs.edit().putBoolean("barTop", on).apply();
+                      bar.setLayoutParams(barParams());
+                  });
+                  panel.addView(swTop, matchWrap());
+
+                  LinearLayout actions = new LinearLayout(this);
+                  actions.setOrientation(LinearLayout.HORIZONTAL);
+                  Button home = new Button(this);
+                  home.setText("Reels");
+                  home.setAllCaps(false);
+                  home.setOnClickListener(v -> { web.loadUrl(HOME); closePanel(); });
+                  Button reload = new Button(this);
+                  reload.setText("Yenile");
+                  reload.setAllCaps(false);
+                  reload.setOnClickListener(v -> { web.reload(); closePanel(); });
+                  Button close = new Button(this);
+                  close.setText("Kapat");
+                  close.setAllCaps(false);
+                  close.setOnClickListener(v -> closePanel());
+                  actions.addView(home, new LinearLayout.LayoutParams(0, dp(48), 1f));
+                  actions.addView(reload, new LinearLayout.LayoutParams(0, dp(48), 1f));
+                  actions.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1f));
+                  panel.addView(actions, matchWrap());
+
+                  FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+                  plp.setMargins(dp(18), 0, dp(18), 0);
+                  panel.setVisibility(View.GONE);
+                  root.addView(panel, plp);
+
+                  refreshSpeedUi();
+              }
+
+              private void setSpeed(float s) {
+                  speed = s;
+                  prefs.edit().putFloat("speed", s).apply();
+                  js("window.__rh&&window.__rh.setSpeed(" + s + ")");
+                  refreshSpeedUi();
+              }
+
+              private void refreshSpeedUi() {
+                  speedLabel.setText(fmtSpeed(speed));
+                  fine.setProgress(Math.round((speed - 0.5f) / 0.05f));
+                  fab.setText(fmtSpeed(speed));
+              }
+
+              private void openPanel() {
+                  refreshSpeedUi();
+                  dim.setVisibility(View.VISIBLE);
+                  panel.setVisibility(View.VISIBLE);
+              }
+
+              private void closePanel() {
+                  dim.setVisibility(View.GONE);
+                  panel.setVisibility(View.GONE);
+              }
+
+              private String readAsset(String name) {
+                  try (InputStream in = getAssets().open(name)) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[4096];
+                      int n;
+                      while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                      return out.toString("UTF-8");
+                  } catch (Exception e) {
+                      return "";
+                  }
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  js("document.querySelectorAll('video').forEach(function(v){v.pause();})");
+                  String u = web.getUrl();
+                  if (u != null && u.contains("instagram.com")) {
+                      prefs.edit().putString("lastUrl", u).apply();
+                  }
+                  CookieManager.getInstance().flush();
+                  web.onPause();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  web.onResume();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (panel.getVisibility() == View.VISIBLE) { closePanel(); return; }
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          EOF
+
+      - name: APK derle
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: APK'yi yeniden adlandir
+        run: cp proj/app/build/outputs/apk/debug/app-debug.apk ReelsHiz.apk
+
+      - name: Artifact olarak yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelsHiz-apk
+          path: ReelsHiz.apk
+
+      - name: Release olarak yayinla (telefondan kolay indirme)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Reels Hiz v1.0.${{ github.run_number }}
+          files: ReelsHiz.apk
